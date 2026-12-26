@@ -118,7 +118,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-// fishy3-v3-grass-wind: 2 Polyfork fish + instanced seagrass with wind/current shader
+// fishy3-v4-grass-ao: 2 Polyfork fish + instanced seagrass, wind shader, ambient occlusion at grass feet
 const params=new URLSearchParams(location.search);
 let SAFE=params.get('safe')==='1';
 try{if(sessionStorage.getItem('fishy3-safe')==='1')SAFE=true}catch(e){}
@@ -256,7 +256,7 @@ rim.rotation.x=Math.PI/2;rim.position.y=4.6;scene.add(rim);
 const GRASS_N=SAFE?1800:4500;
 const grassUniforms=THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{
  uTime:{value:0},uWind:{value:new THREE.Vector2(.8,.6)}}]);
-let grass,grassOn=true;
+let grass,grassAO,grassOn=true;
 try{grassOn=localStorage.getItem('fishy3-grass')!=='0'}catch(e){}
 {
  const SEG=5,pos=[],uvA=[],idx=[];
@@ -267,14 +267,18 @@ try{grassOn=localStorage.getItem('fishy3-grass')!=='0'}catch(e){}
  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvA,2));
  geo.setIndex(idx);
- const phase=new Float32Array(GRASS_N),tint=new Float32Array(GRASS_N*3);
+ const phase=new Float32Array(GRASS_N),tint=new Float32Array(GRASS_N*3),density=new Float32Array(GRASS_N);
+ const bladeXZ=[];
  const mat=new THREE.ShaderMaterial({side:THREE.DoubleSide,fog:true,uniforms:grassUniforms,
   vertexShader:`
-   attribute float aPhase;attribute vec3 aTint;
+   attribute float aPhase;attribute vec3 aTint;attribute float aDensity;
    uniform float uTime;uniform vec2 uWind;
-   varying float vH;varying vec3 vTint;varying float vShade;
+   varying float vH;varying vec3 vTint;varying float vShade;varying float vAO;varying float vEdge;
    #include <fog_pars_vertex>
-   void main(){vH=uv.y;vTint=aTint;
+   void main(){vH=uv.y;vTint=aTint;vEdge=abs(uv.x-.5)*2.;
+    // ambient occlusion: roots sit in shadow, denser clusters occlude more
+    float aoRoot=mix(.16,.42,1.-aDensity);
+    vAO=mix(aoRoot,1.,smoothstep(0.,.48,vH));
     vec4 wp=instanceMatrix*vec4(position,1.);
     vec2 xz=wp.xz;
     // travelling gust field: layered sines along wind + cross waves
@@ -292,12 +296,12 @@ try{grassOn=localStorage.getItem('fishy3-grass')!=='0'}catch(e){}
     #include <fog_vertex>
    }`,
   fragmentShader:`
-   varying float vH;varying vec3 vTint;varying float vShade;
+   varying float vH;varying vec3 vTint;varying float vShade;varying float vAO;varying float vEdge;
    #include <fog_pars_fragment>
    void main(){
     vec3 root=vTint*.32,mid=vTint,tip=mix(vTint,vec3(.75,1.,.72),.55);
     vec3 c=vH<.55?mix(root,mid,vH/.55):mix(mid,tip,(vH-.55)/.45);
-    c*=vShade;
+    c*=vShade*vAO*(1.-.22*vEdge*(1.-vH)); // AO + edge occlusion near foot
     c+=vec3(.10,.22,.10)*pow(vH,3.);               // translucent backlit tip
     gl_FragColor=vec4(c,1.);
     #include <fog_fragment>
@@ -326,23 +330,45 @@ try{grassOn=localStorage.getItem('fishy3-grass')!=='0'}catch(e){}
   d.scale.set(.10+Math.random()*.09,hgt,1);
   d.updateMatrix();grass.setMatrixAt(placed,d.matrix);
   phase[placed]=Math.random();
+  density[placed]=Math.min(1,p*.75+.45*Math.max(0,1-Math.hypot(x-c[0],z-c[1])/1.6));
+  bladeXZ.push(x,z);
   col.setHSL(.30+Math.random()*.15,.55+Math.random()*.35,.26+Math.random()*.20);
   tint.set([col.r,col.g,col.b],placed*3);
   placed++}
  grass.count=placed;
  geo.setAttribute('aPhase',new THREE.InstancedBufferAttribute(phase,1));
  geo.setAttribute('aTint',new THREE.InstancedBufferAttribute(tint,3));
+ geo.setAttribute('aDensity',new THREE.InstancedBufferAttribute(density,1));
  grass.instanceMatrix.needsUpdate=true;
  grass.visible=grassOn;
  scene.add(grass);
+ // baked contact AO: soft shadow pools on sand under grass feet + decor.
+ // Instanced shader grass casts no real shadow (4500 casters = phone death),
+ // so occlusion is faked: root AO in shader + this multiply-dark decal.
+ const aoCv=document.createElement('canvas');aoCv.width=aoCv.height=512;
+ const ax=aoCv.getContext('2d'),S=512/32; // world radius 16 -> uv
+ const blob=(wx,wz,rad,alpha)=>{const px=(wx+16)*S,py=(wz+16)*S,r=rad*S;
+  const g=ax.createRadialGradient(px,py,0,px,py,r);
+  g.addColorStop(0,`rgba(8,26,20,${alpha})`);g.addColorStop(.55,`rgba(8,26,20,${alpha*.45})`);
+  g.addColorStop(1,'rgba(8,26,20,0)');ax.fillStyle=g;
+  ax.beginPath();ax.arc(px,py,r,0,6.283);ax.fill()};
+ for(const [cx,cz] of centres)blob(cx,cz,1.9,.16);          // cluster pools
+ for(let i=0;i<bladeXZ.length;i+=2)blob(bladeXZ[i],bladeXZ[i+1],.42,.10); // per-foot
+ for(const [axx,azz] of avoid)blob(axx,azz,1.5,.30);        // corals/rocks
+ const aoTex=new THREE.CanvasTexture(aoCv);
+ grassAO=new THREE.Mesh(new THREE.PlaneGeometry(32,32),
+  new THREE.MeshBasicMaterial({map:aoTex,transparent:true,depthWrite:false}));
+ grassAO.rotation.x=-Math.PI/2;grassAO.position.y=-3.185;grassAO.renderOrder=1;
+ grassAO.visible=grassOn;scene.add(grassAO);
 }
 const GRASS_FULL=grass.count;
 function applyGrassQuality(level){
  grass.count=Math.max(0,Math.floor(GRASS_FULL*[1,1,.75,.5,.35,.22][level]));
  grass.visible=grassOn&&grass.count>0;
+ if(grassAO)grassAO.visible=grass.visible;
 }
 window.__grass=()=>({count:grass.count,total:GRASS_FULL,visible:grass.visible,
- time:+grassUniforms.uTime.value.toFixed(3),calls:renderer.info.render.calls});
+ time:+grassUniforms.uTime.value.toFixed(3),ao:!!grassAO&&grassAO.visible,calls:renderer.info.render.calls});
 
 
 const GFX_KEY='fishy3-gfx-v1'; // reset saved heavy combos that crashed phones
