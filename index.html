@@ -103,7 +103,7 @@ button.on{background:#0e9bb5;border-color:#bff3ff}
 <div class="pill" id="hint">Drag to look · pinch zoom · tap water to feed</div>
 <button id="gfxBtn">🎛️ Graphics</button>
 <div id="gfxPanel"><h3>🎛️ Graphics</h3><label><input type="checkbox" id="fpsToggle"> 📈 FPS counter</label><div id="fpsVal" style="font-size:13px;opacity:.9;padding:2px 0 6px"></div><label><input type="checkbox" data-gfx="0"> 1 Photoscanned detail</label><label><input type="checkbox" data-gfx="1"> 2 Clearcoat iridescence</label><label><input type="checkbox" data-gfx="2"> 3 Dynamic reflections</label><label><input type="checkbox" data-gfx="3"> 4 Caustics</label><label><input type="checkbox" data-gfx="4"> 5 Plant translucency</label><label><input type="checkbox" data-gfx="5"> 6 Soft shadows</label><label><input type="checkbox" data-gfx="6"> 7 Ripple / bubble simulation</label><label><input type="checkbox" data-gfx="7"> 8 Volumetric light rays</label><label><input type="checkbox" data-gfx="8"> 9 Water distortion</label><label><input type="checkbox" data-gfx="9"> 10 God rays</label><label><input type="checkbox" data-gfx="10"> 11 Motion trail</label><label><input type="checkbox" id="reefToggle" checked> 12 Polyfork reef fish</label>
-<div style="font-size:11px;opacity:.85;line-height:1.5;padding-top:6px">Fish &amp; corals by <a href="https://polyfork.dev" target="_blank" rel="noopener" style="color:#9fe8ff">Polyfork</a>, CC BY 4.0 — <a href="https://polyfork.dev/asset/reef-fish-base" target="_blank" rel="noopener" style="color:#9fe8ff">Reef fish</a>, <a href="https://polyfork.dev/asset/flame-angelfish-ce502b" target="_blank" rel="noopener" style="color:#9fe8ff">Flame Angelfish</a>, <a href="https://polyfork.dev/asset/banggai-cardinalfish-21f6fc" target="_blank" rel="noopener" style="color:#9fe8ff">Banggai Cardinalfish</a>, <a href="https://polyfork.dev/asset/firefish-base" target="_blank" rel="noopener" style="color:#9fe8ff">Firefish</a>, <a href="https://polyfork.dev/asset/foxface-rabbitfish-6a7006" target="_blank" rel="noopener" style="color:#9fe8ff">Foxface</a>, <a href="https://polyfork.dev/asset/angelfish-base" target="_blank" rel="noopener" style="color:#9fe8ff">Angelfish</a>, <a href="https://polyfork.dev/asset/glowing-lanternfish-base" target="_blank" rel="noopener" style="color:#9fe8ff">Lanternfish</a>, <a href="https://polyfork.dev/asset/sea-turtle-base" target="_blank" rel="noopener" style="color:#9fe8ff">Sea turtle</a>, <a href="https://polyfork.dev/asset/moon-jellyfish-0fa43c" target="_blank" rel="noopener" style="color:#9fe8ff">Moon Jellyfish</a>, corals</div></div>
+<div style="font-size:11px;opacity:.85;line-height:1.5;padding-top:6px">Fish &amp; corals by <a href="https://polyfork.dev" target="_blank" rel="noopener" style="color:#9fe8ff">Polyfork</a>, CC BY 4.0 — <a href="https://polyfork.dev/asset/flame-angelfish-ce502b" target="_blank" rel="noopener" style="color:#9fe8ff">Flame Angelfish</a>, <a href="https://polyfork.dev/asset/foxface-rabbitfish-6a7006" target="_blank" rel="noopener" style="color:#9fe8ff">Foxface Rabbitfish</a>, corals <a href="https://polyfork.dev/asset/finger-leather-coral-a1ce23" target="_blank" rel="noopener" style="color:#9fe8ff">Finger Leather</a>, <a href="https://polyfork.dev/asset/hammer-coral-df4de0" target="_blank" rel="noopener" style="color:#9fe8ff">Hammer</a>, <a href="https://polyfork.dev/asset/torch-coral-ba58c2" target="_blank" rel="noopener" style="color:#9fe8ff">Torch</a></div></div>
 <div id="bar">
 <button id="feedBtn">🍤 Feed</button>
 <button id="theme">🌙 Night</button>
@@ -118,7 +118,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-// fishy3-v1-polyfork-boids: copied from Betta Aquarium, betta removed, Polyfork school + boids physics
+// fishy3-v2-two-fish: 2 Polyfork fish, movement copied from Table Aquarium reef fish
 const params=new URLSearchParams(location.search);
 let SAFE=params.get('safe')==='1';
 try{if(sessionStorage.getItem('fishy3-safe')==='1')SAFE=true}catch(e){}
@@ -339,7 +339,6 @@ function dropFood(x,z){
 // wander + wall avoidance + food interception. Velocity integrated with dt
 // substeps; positional separation correction guarantees min distance.
 const BOUNDS={r:9.6,yMin:-2.15,yMax:3.15};
-const OBSTACLES=[[-5,-4,1.1],[5.4,-3,.85],[-4,4.5,.7],[6,4,.55],[0,-7,1.3]];
 let eatenCount=0,feeding=false;
 const fishes=[]; // {group,inner,pos,vel,radius,species,cruise,maxSpeed,phase,claimed,gulp}
 const wrapAngle=a=>{while(a>Math.PI)a-=Math.PI*2;while(a<-Math.PI)a+=Math.PI*2;return a};
@@ -356,7 +355,7 @@ function assignFood(t){
  for(const f of foods){
   if(f.userData.claimedBy)continue;
   let best=null,bd=1e9;
-  for(const fish of fishes){if(fish.claimed||fish.noFood)continue;
+  for(const fish of fishes){if(fish.claimed)continue;
    const d=fish.pos.distanceTo(f.position);if(d<bd){bd=d;best=fish}}
   if(best){best.claimed=f;f.userData.claimedBy=best;f.userData.claimT=t}}
  feeding=foods.length>0;
@@ -366,98 +365,56 @@ function eatFlake(fish,f){
  const i=foods.indexOf(f);if(i>=0)foods.splice(i,1);
  fish.claimed=null;fish.gulp=1;eatenCount++;
 }
-const _f=new THREE.Vector3(),_d=new THREE.Vector3(),_c=new THREE.Vector3(),_a=new THREE.Vector3();
+const _d=new THREE.Vector3();
+// Movement copied from Table Aquarium reef fish (updateReef): pick a random
+// target point in the tank, velocity lerps toward target direction*speed
+// (dt*1.4), position clamped to bounds, heading smoothed (dt*3), body
+// rotation = gentle pitch sine + heading + tail-wiggle yaw sine + roll sine.
+// Bounds/speeds scaled from Table tank (x±1.52,y.5-1.72,z±.66) to Fishy3's
+// round tank (radius 9.6). Food overrides the wander target.
+function fishTarget(f){
+ const a=Math.random()*Math.PI*2,r=Math.sqrt(Math.random())*7.4;
+ f.target.set(Math.cos(a)*r,-1.6+Math.random()*4.2,Math.sin(a)*r)}
 function stepFish(dt,t){
  assignFood(t);
- const sub=Math.max(1,Math.ceil(dt/0.016)),h=dt/sub;
- for(let s=0;s<sub;s++){
-  for(const fish of fishes){
-   _f.set(0,0,0);
-   // wander: layered sine field, unique phase per fish
-   _f.x+=Math.sin(t*.55+fish.phase)*.55;
-   _f.z+=Math.cos(t*.47+fish.phase*1.7)*.55;
-   _f.y+=Math.sin(t*.8+fish.phase*2.3)*.28;
-   // alignment + cohesion with same species (gentle schooling)
-   _c.set(0,0,0);_a.set(0,0,0);let n=0;
-   for(const o of fishes){if(o===fish||o.species!==fish.species)continue;
-    const d=fish.pos.distanceTo(o.pos);
-    if(d<5){_c.add(o.pos);_a.add(o.vel);n++}}
-   if(n){_c.divideScalar(n);_a.divideScalar(n);
-    _d.copy(_c).sub(fish.pos);const dc=_d.length();
-    if(dc>1.6)_f.addScaledVector(_d.normalize(),Math.min(.7,(dc-1.6)*.22));
-    _f.addScaledVector(_a.sub(fish.vel),.35)}
-   // separation steering (soft layer; hard correction below)
-   for(const o of fishes){if(o===fish)continue;
-    _d.copy(fish.pos).sub(o.pos);const d=_d.length(),min=fish.radius+o.radius;
-    if(d<min*2.1&&d>1e-5)_f.addScaledVector(_d.normalize(),(min*2.1-d)*3.4)}
-   // decor avoidance
-   for(const [ox,oz,orad] of OBSTACLES){
-    const dx=fish.pos.x-ox,dz=fish.pos.z-oz,d=Math.hypot(dx,dz),min=orad+fish.radius+.35;
-    if(d<min&&d>1e-4&&fish.pos.y<.8){_f.x+=dx/d*(min-d)*2.6;_f.z+=dz/d*(min-d)*2.6}}
-   // food interception: predict flake drift, arrive slow
-   if(fish.claimed&&foods.includes(fish.claimed)){
-    const fp=fish.claimed.position,fv=fish.claimed.userData.vel;
-    _d.copy(fp).addScaledVector(fv,.45).sub(fish.pos);
-    const dist=_d.length();
-    const want=_d.normalize().multiplyScalar(
-      fish.maxSpeed*THREE.MathUtils.clamp(dist/1.7,.22,1));
-    _f.add(want.sub(fish.vel).multiplyScalar(2.6));
-   }
-   // wall avoidance: cylindrical glass + floor/surface
-   const rr=Math.hypot(fish.pos.x,fish.pos.z);
-   if(rr>BOUNDS.r-1.5&&rr>1e-4){const push=(rr-(BOUNDS.r-1.5))*3.4;
-    _f.x-=fish.pos.x/rr*push;_f.z-=fish.pos.z/rr*push}
-   if(fish.pos.y<BOUNDS.yMin+.8)_f.y+=(BOUNDS.yMin+.8-fish.pos.y)*3;
-   if(fish.pos.y>BOUNDS.yMax-.7)_f.y-=(fish.pos.y-(BOUNDS.yMax-.7))*3;
-   // integrate: acceleration -> velocity (drag + speed clamp) -> position
-   fish.vel.addScaledVector(_f,h);
-   fish.vel.multiplyScalar(Math.exp(-.55*h)); // water drag
-   const sp=fish.vel.length(),cap=fish.claimed?fish.maxSpeed:fish.cruise*1.45;
-   if(sp>cap)fish.vel.multiplyScalar(cap/sp);
-   if(sp<fish.cruise*.42&&fish.vel.lengthSq()>1e-6)
-    fish.vel.multiplyScalar(1+ (fish.cruise*.42-sp)*h*1.4/Math.max(sp,.01));
-   fish.pos.addScaledVector(fish.vel,h);
-   // hard bounds clamp
-   const r2=Math.hypot(fish.pos.x,fish.pos.z);
-   if(r2>BOUNDS.r){fish.pos.x*=BOUNDS.r/r2;fish.pos.z*=BOUNDS.r/r2}
-   fish.pos.y=THREE.MathUtils.clamp(fish.pos.y,BOUNDS.yMin,BOUNDS.yMax);
-  }
-  // hard separation: positional correction, 3 relaxation passes -> no overlap
-  for(let pass=0;pass<3;pass++)
-   for(let i=0;i<fishes.length;i++)for(let j=i+1;j<fishes.length;j++){
-    const A=fishes[i],B=fishes[j];
-    _d.copy(B.pos).sub(A.pos);const d=_d.length(),min=A.radius+B.radius;
-    if(d<min){if(d<1e-5)_d.set(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize();
-     else _d.divideScalar(d);
-     const push=(min-d)/2+.001;
-     A.pos.addScaledVector(_d,-push);B.pos.addScaledVector(_d,push);
-     // cancel approaching velocity along the contact normal (inelastic)
-     const vn=_d.dot(_c.copy(B.vel).sub(A.vel));
-     if(vn<0){A.vel.addScaledVector(_d,vn/2);B.vel.addScaledVector(_d,-vn/2)}}}
- }
- // orientation + tail wiggle + banking + gulp
  for(const fish of fishes){
-  const sp=fish.vel.length();
-  if(sp>.05){
-   const targetYaw=Math.atan2(fish.vel.x,fish.vel.z);
-   const dy=wrapAngle(targetYaw-fish.yaw);
-   fish.yaw+=dy*Math.min(1,dt*4.2);
-   fish.roll+=((THREE.MathUtils.clamp(-dy*1.5,-.5,.5))-fish.roll)*Math.min(1,dt*3);
-   const targetPitch=THREE.MathUtils.clamp(-Math.asin(THREE.MathUtils.clamp(fish.vel.y/Math.max(sp,.01),-1,1)),-.55,.55);
-   fish.pitch+=(targetPitch-fish.pitch)*Math.min(1,dt*3);
-  }
-  fish.gulp=Math.max(0,(fish.gulp||0)-dt*3.2);
-  const gulpScale=1+Math.sin(fish.gulp*Math.PI)*.13;
-  fish.group.position.copy(fish.pos);
-  fish.group.position.y+=Math.sin(t*2.2+fish.phase)*.05; // buoyancy bob
-  fish.group.rotation.set(fish.pitch,fish.yaw,fish.roll);
-  // tail wiggle: inner yaw oscillation, frequency+amplitude grow with speed
-  fish.inner.rotation.y=Math.sin(t*(5+sp*4.5)+fish.phase)*(.09+Math.min(sp,2.6)*.055);
-  fish.inner.scale.setScalar(fish.baseScale*gulpScale);
-  // eating: mouth point ahead of centre
+  if(!fish.target){fish.target=new THREE.Vector3();fishTarget(fish);fish.heading=fish.yaw}
+  const p=fish.pos;
+  let speed=fish.cruise;
   if(fish.claimed&&foods.includes(fish.claimed)){
-   _d.set(Math.sin(fish.yaw),0,Math.cos(fish.yaw)).multiplyScalar(fish.radius*.85).add(fish.pos);
-   if(_d.distanceTo(fish.claimed.position)<Math.max(.42,fish.radius*.62))eatFlake(fish,fish.claimed);
+   fish.target.copy(fish.claimed.position).addScaledVector(fish.claimed.userData.vel,.35);
+   speed=fish.maxSpeed*Math.max(.3,Math.min(1,p.distanceTo(fish.target)/2.2));
+  }
+  _d.subVectors(fish.target,p);
+  if(!fish.claimed&&_d.length()<.9)fishTarget(fish);
+  _d.normalize().multiplyScalar(speed);
+  fish.vel.lerp(_d,Math.min(1,dt*1.4));
+  p.addScaledVector(fish.vel,dt);
+  const rr=Math.hypot(p.x,p.z);
+  if(rr>BOUNDS.r){p.x*=BOUNDS.r/rr;p.z*=BOUNDS.r/rr}
+  p.y=THREE.MathUtils.clamp(p.y,BOUNDS.yMin,BOUNDS.yMax);
+ }
+ // simple separation between the 2 fish: never overlap
+ if(fishes.length===2){
+  const A=fishes[0],B=fishes[1];
+  _d.copy(B.pos).sub(A.pos);const d=_d.length(),min=A.radius+B.radius;
+  if(d<min&&d>1e-5){_d.divideScalar(d);const push=(min-d)/2+.001;
+   A.pos.addScaledVector(_d,-push);B.pos.addScaledVector(_d,push)}}
+ for(const fish of fishes){
+  const want=Math.atan2(fish.vel.x,fish.vel.z);
+  let dh=want-fish.heading;
+  while(dh>Math.PI)dh-=Math.PI*2;while(dh<-Math.PI)dh+=Math.PI*2;
+  fish.heading+=dh*Math.min(1,dt*3);
+  fish.yaw=fish.heading;
+  fish.gulp=Math.max(0,(fish.gulp||0)-dt*3.2);
+  fish.group.position.copy(fish.pos);
+  fish.group.rotation.set(Math.sin(t*2.1+fish.phase)*.06,
+   fish.heading+Math.sin(t*7+fish.phase)*.14,Math.sin(t*3+fish.phase)*.05);
+  fish.inner.rotation.y=0;
+  fish.inner.scale.setScalar(fish.baseScale*(1+Math.sin(fish.gulp*Math.PI)*.13));
+  if(fish.claimed&&foods.includes(fish.claimed)){
+   _d.set(Math.sin(fish.heading),0,Math.cos(fish.heading)).multiplyScalar(fish.radius*.85).add(fish.pos);
+   if(_d.distanceTo(fish.claimed.position)<Math.max(.5,fish.radius*.7))eatFlake(fish,fish.claimed);
   }
  }
 }
@@ -477,16 +434,9 @@ let renderStarted=false;
 function startRender(){if(renderStarted)return;renderStarted=true;animate()}
 setTimeout(startRender,7000);
 const REEF=[
- // id, species, count, target length (scene units; tank radius ~10, stylised scale), cruise, maxSpeed
- ['reef-fish-base','Reef fish',2,1.25,1.15,2.7],
- ['flame-angelfish-ce502b','Flame Angelfish',1,1.0,1.0,2.5],
- ['banggai-cardinalfish-21f6fc','Banggai Cardinalfish',2,.95,.85,2.3],
- ['firefish-base','Firefish',1,.95,1.05,2.6],
- ['foxface-rabbitfish-6a7006','Foxface Rabbitfish',1,1.15,1.1,2.6],
- ['angelfish-base','Angelfish',1,1.0,1.0,2.5],
- ['glowing-lanternfish-base','Glowing lanternfish',1,.7,.8,2.1],
- ['sea-turtle-base','Sea turtle',1,1.8,.55,1.25],
- ['moon-jellyfish-0fa43c','Moon Jellyfish',1,1.55,.4,.9],
+ // id, species, count, target length, cruise speed (Table Aquarium reef speed scaled to this tank), food speed
+ ['flame-angelfish-ce502b','Flame Angelfish',1,1.15,.9,2.3],
+ ['foxface-rabbitfish-6a7006','Foxface Rabbitfish',1,1.3,.8,2.2],
 ];
 const CORALS=[['finger-leather-coral-a1ce23',-3.4,-5.2],['hammer-coral-df4de0',3.8,-4.6],
  ['torch-coral-ba58c2',-6.2,1.8],['finger-leather-coral-a1ce23',6.4,2.2]];
@@ -516,7 +466,7 @@ async function loadReef(){
      ms.forEach(m=>{if(m&&!fishMats.includes(m))fishMats.push(m)})}});
     fishes.push({group,inner,pos,vel,radius:len*.42,species,cruise,maxSpeed,
      phase:Math.random()*6.28,claimed:null,gulp:0,yaw:Math.atan2(vel.x,vel.z),
-     roll:0,pitch:0,baseScale,noFood:species==='Moon Jellyfish'});
+     roll:0,pitch:0,baseScale});
     if(!fish)fish=group;
    }catch(e){console.warn('Polyfork load failed',id,e)}
    loaded++;if(window.__loadProgress)window.__loadProgress(55+42*loaded/total);
