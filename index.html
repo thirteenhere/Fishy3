@@ -102,7 +102,7 @@ button.on{background:#0e9bb5;border-color:#bff3ff}
 <div class="pill" id="fpsPill" style="top:56px;right:12px;display:none">60 fps</div>
 <div class="pill" id="hint">Drag to look · pinch zoom · tap water to feed</div>
 <button id="gfxBtn">🎛️ Graphics</button>
-<div id="gfxPanel"><h3>🎛️ Graphics</h3><label><input type="checkbox" id="fpsToggle"> 📈 FPS counter</label><div id="fpsVal" style="font-size:13px;opacity:.9;padding:2px 0 6px"></div><label><input type="checkbox" data-gfx="0"> 1 Photoscanned detail</label><label><input type="checkbox" data-gfx="1"> 2 Clearcoat iridescence</label><label><input type="checkbox" data-gfx="2"> 3 Dynamic reflections</label><label><input type="checkbox" data-gfx="3"> 4 Caustics</label><label><input type="checkbox" data-gfx="4"> 5 Plant translucency</label><label><input type="checkbox" data-gfx="5"> 6 Soft shadows</label><label><input type="checkbox" data-gfx="6"> 7 Ripple / bubble simulation</label><label><input type="checkbox" data-gfx="7"> 8 Volumetric light rays</label><label><input type="checkbox" data-gfx="8"> 9 Water distortion</label><label><input type="checkbox" data-gfx="9"> 10 God rays</label><label><input type="checkbox" data-gfx="10"> 11 Motion trail</label><label><input type="checkbox" id="reefToggle" checked> 12 Polyfork reef fish</label><label><input type="checkbox" id="grassToggle" checked> 13 Grass + wind</label>
+<div id="gfxPanel"><h3>🎛️ Graphics</h3><label><input type="checkbox" id="fpsToggle"> 📈 FPS counter</label><div id="fpsVal" style="font-size:13px;opacity:.9;padding:2px 0 6px"></div><label><input type="checkbox" data-gfx="0"> 1 Photoscanned detail</label><label><input type="checkbox" data-gfx="1"> 2 Clearcoat iridescence</label><label><input type="checkbox" data-gfx="2"> 3 Dynamic reflections</label><label><input type="checkbox" data-gfx="3"> 4 Caustics</label><label><input type="checkbox" data-gfx="4"> 5 Plant translucency</label><label><input type="checkbox" data-gfx="5"> 6 Soft shadows</label><label><input type="checkbox" data-gfx="6"> 7 Ripple / bubble simulation</label><label><input type="checkbox" data-gfx="7"> 8 Volumetric light rays</label><label><input type="checkbox" data-gfx="8"> 9 Water distortion</label><label><input type="checkbox" data-gfx="9"> 10 God rays</label><label><input type="checkbox" data-gfx="10"> 11 Motion trail</label><label><input type="checkbox" id="reefToggle" checked> 12 Polyfork reef fish</label><label><input type="checkbox" id="grassToggle" checked> 13 Grass + wind</label><label><input type="checkbox" id="mistToggle" checked> 14 Bottom mist</label>
 <div style="font-size:11px;opacity:.85;line-height:1.5;padding-top:6px">Fish &amp; corals by <a href="https://polyfork.dev" target="_blank" rel="noopener" style="color:#9fe8ff">Polyfork</a>, CC BY 4.0 — <a href="https://polyfork.dev/asset/flame-angelfish-ce502b" target="_blank" rel="noopener" style="color:#9fe8ff">Flame Angelfish</a>, <a href="https://polyfork.dev/asset/foxface-rabbitfish-6a7006" target="_blank" rel="noopener" style="color:#9fe8ff">Foxface Rabbitfish</a>, corals <a href="https://polyfork.dev/asset/finger-leather-coral-a1ce23" target="_blank" rel="noopener" style="color:#9fe8ff">Finger Leather</a>, <a href="https://polyfork.dev/asset/hammer-coral-df4de0" target="_blank" rel="noopener" style="color:#9fe8ff">Hammer</a>, <a href="https://polyfork.dev/asset/torch-coral-ba58c2" target="_blank" rel="noopener" style="color:#9fe8ff">Torch</a></div></div>
 <div id="bar">
 <button id="feedBtn">🍤 Feed</button>
@@ -118,7 +118,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-// fishy3-v4-grass-ao: 2 Polyfork fish + instanced seagrass, wind shader, ambient occlusion at grass feet
+// fishy3-v5-bottom-mist: 2 Polyfork fish + instanced seagrass (wind, root AO) + layered volumetric bottom mist
 const params=new URLSearchParams(location.search);
 let SAFE=params.get('safe')==='1';
 try{if(sessionStorage.getItem('fishy3-safe')==='1')SAFE=true}catch(e){}
@@ -369,6 +369,110 @@ function applyGrassQuality(level){
 }
 window.__grass=()=>({count:grass.count,total:GRASS_FULL,visible:grass.visible,
  time:+grassUniforms.uTime.value.toFixed(3),ao:!!grassAO&&grassAO.visible,calls:renderer.info.render.calls});
+
+// ---- volumetric bottom mist: layered fake-volume (no raymarching) ----
+// 8 horizontal slices stacked from the sand to ~35% of the water height.
+// Each slice is an fbm-noise shader plane: density densest at the bottom,
+// patchy drifting banks, radial falloff so no plane edge ever shows against
+// the tank wall. depthWrite off + renderOrder after opaque/grass-AO, so fish
+// and grass tips stay readable swimming/emerging through it. ~8 draw calls.
+const MIST_LAYERS=SAFE?5:8;
+const mistUniforms={uTime:{value:0},uWind:{value:new THREE.Vector2(.8,.6)},
+ uNight:{value:0},uAlpha:{value:1}};
+let mistOn=true;
+try{mistOn=localStorage.getItem('fishy3-mist')!=='0'}catch(e){}
+const mistGroup=new THREE.Group();scene.add(mistGroup);
+{
+ const mistGeo=new THREE.PlaneGeometry(31,31);
+ for(let i=0;i<MIST_LAYERS;i++){
+  const h=i/(MIST_LAYERS-1);                    // 0 = sand, 1 = mist top
+  const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
+   side:THREE.DoubleSide,
+   uniforms:{uTime:mistUniforms.uTime,uWind:mistUniforms.uWind,
+    uNight:mistUniforms.uNight,uAlpha:mistUniforms.uAlpha,
+    uH:{value:h},uSeed:{value:i*17.31}},
+   vertexShader:`varying vec2 vXZ;
+    void main(){vec4 wp=modelMatrix*vec4(position,1.);vXZ=wp.xz;
+     gl_Position=projectionMatrix*viewMatrix*wp;}`,
+   fragmentShader:`
+    uniform float uTime,uNight,uAlpha,uH,uSeed;uniform vec2 uWind;
+    varying vec2 vXZ;
+    float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+    float fbm(vec2 p){float v=0.,a=.55;
+     for(int k=0;k<3;k++){v+=a*noise(p);p=p*2.13+vec2(19.7,7.3);a*=.5;}
+     return v;}
+    void main(){
+     float r=length(vXZ);
+     float edge=1.-smoothstep(9.5,15.2,r);          // soft tank-wall falloff
+     if(edge<=.001)discard;
+     // drifting banks: two fbm scales scrolling with the current
+     vec2 drift=uWind*uTime*.055;
+     float n=fbm(vXZ*.145-drift+uSeed);
+     float n2=fbm(vXZ*.42-drift*1.9-uSeed*1.7);
+     float bank=smoothstep(.27,.80,n*.72+n2*.38);
+     float density=pow(1.-uH,1.30);                 // densest at the sand
+     float a=bank*density*edge*.72*uAlpha;
+     a*=mix(1.,.85,uNight);                          // dimmer at night
+     vec3 day=vec3(.83,.96,.94);                     // pale aqua, matches water
+     vec3 nightC=vec3(.38,.58,.79);                  // bluer at night
+     gl_FragColor=vec4(mix(day,nightC,uNight),a);
+    }`});
+  const layer=new THREE.Mesh(mistGeo,mat);
+  layer.rotation.x=-Math.PI/2;
+  layer.position.y=-3.06+h*2.86;   // sand (-3.2) up to y=-0.6, grass tips emerge
+  layer.renderOrder=3+i;           // after opaque + grass AO, back-to-front-ish
+  layer.frustumCulled=false;
+  mistGroup.add(layer);
+ }
+ // mist backdrop wall: open cylinder around the tank so banks read with
+ // depth from any orbit angle (horizontal slices alone go edge-on)
+ const wallMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
+  side:THREE.BackSide,
+  uniforms:{uTime:mistUniforms.uTime,uWind:mistUniforms.uWind,
+   uNight:mistUniforms.uNight,uAlpha:mistUniforms.uAlpha},
+  vertexShader:`varying vec3 vW;varying vec2 vUv;
+   void main(){vec4 wp=modelMatrix*vec4(position,1.);vW=wp.xyz;vUv=uv;
+    gl_Position=projectionMatrix*viewMatrix*wp;}`,
+  fragmentShader:`
+   uniform float uTime,uNight,uAlpha;uniform vec2 uWind;
+   varying vec3 vW;varying vec2 vUv;
+   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+   float fbm(vec2 p){float v=0.,a=.55;
+    for(int k=0;k<3;k++){v+=a*noise(p);p=p*2.13+vec2(19.7,7.3);a*=.5;}
+    return v;}
+   void main(){
+    float ang=atan(vW.z,vW.x);
+    vec2 p=vec2(ang*4.2,vW.y*.55);
+    float n=fbm(p+vec2(-uTime*.045,0.))+ .45*fbm(p*2.7+vec2(uTime*.07,3.1));
+    float bank=smoothstep(.34,.96,n);
+    float vert=pow(1.-vUv.y,1.6)*smoothstep(0.,.10,vUv.y);
+    float a=bank*vert*1.05*uAlpha*mix(1.,.85,uNight);
+    vec3 c=mix(vec3(.83,.96,.94),vec3(.38,.58,.79),uNight);
+    gl_FragColor=vec4(c,a);
+   }`});
+ const wall=new THREE.Mesh(new THREE.CylinderGeometry(14.8,14.8,3.4,48,1,true),wallMat);
+ wall.position.y=-1.35;wall.renderOrder=2;wall.frustumCulled=false;
+ mistGroup.add(wall);
+ mistGroup.visible=mistOn;
+}
+function applyMistQuality(level){
+ // dynamic quality: thin the volume before hiding it
+ const keep=[8,8,6,5,4,3][level];
+ mistGroup.children.forEach((l,i)=>{l.visible=i>=MIST_LAYERS||i<Math.min(keep,MIST_LAYERS)});
+ mistUniforms.uAlpha.value=[1,1,.92,.85,.78,.7][level];
+ mistGroup.visible=mistOn;
+}
+window.__mist=()=>({layers:mistGroup.children.filter(l=>l.visible).length,
+ total:MIST_LAYERS,visible:mistGroup.visible&&mistOn,
+ time:+mistUniforms.uTime.value.toFixed(3),
+ alpha:+mistUniforms.uAlpha.value.toFixed(2),night:mistUniforms.uNight.value,
+ calls:renderer.info.render.calls});
 
 
 const GFX_KEY='fishy3-gfx-v1'; // reset saved heavy combos that crashed phones
@@ -658,6 +762,7 @@ document.getElementById('theme').onclick=e=>{
  renderer.toneMappingExposure=night?.92:1.15;
  rayMat.opacity=night?.04:.13;godMat.opacity=night?.06:.11;
  causticMat.uniforms.uStrength.value=night?.28:.5;
+ mistUniforms.uNight.value=night?1:0;
  if(bloomPass)bloomPass.strength=night?.55:.38;
  if(gradePass){gradePass.uniforms.uSat.value=night?.98:1.1;gradePass.uniforms.uWarm.value=night?-.05:.04}
 };
@@ -672,6 +777,10 @@ const grassToggle=document.getElementById('grassToggle');
 grassToggle.checked=grassOn;
 grassToggle.onchange=()=>{grassOn=grassToggle.checked;applyGrassQuality(qualityLevel);
  try{localStorage.setItem('fishy3-grass',grassOn?'1':'0')}catch(e){}};
+const mistToggle=document.getElementById('mistToggle');
+mistToggle.checked=mistOn;
+mistToggle.onchange=()=>{mistOn=mistToggle.checked;applyMistQuality(qualityLevel);
+ try{localStorage.setItem('fishy3-mist',mistOn?'1':'0')}catch(e){}};
 const fpsToggle=document.getElementById('fpsToggle');
 try{fpsToggle.checked=localStorage.getItem('fishy3-fps')==='1'}catch(e){}
 function syncFps(){document.getElementById('fpsPill').style.display=fpsToggle.checked?'block':'none';
@@ -694,7 +803,7 @@ function setQuality(level){if(level===qualityLevel&&frameNo>0)return;qualityLeve
  if(gfx[2]||gfx[5]||gfx[8])pr=Math.min(pr,1.25); // safe caps with heavy options on
  renderer.setPixelRatio(Math.min(devicePixelRatio,SAFE?1:pr));
  useComposer=!!gfx[8]&&level<3&&!SAFE&&!!composer;
- applyGrassQuality(level);
+ applyGrassQuality(level);applyMistQuality(level);
  resize();
 }
 function adaptQuality(dt){if(dt<=0)return;fpsEMA+=((1/dt)-fpsEMA)*.05;qualityTimer+=dt;
@@ -721,9 +830,11 @@ function animate(){
  const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;frameNo++;
  adaptQuality(dt);
  causticMat.uniforms.uTime.value=t;
- if(grass.visible&&!document.hidden){grassUniforms.uTime.value=t;
-  const wa=.7+Math.sin(t*.05)*.55; // current slowly veers
-  grassUniforms.uWind.value.set(Math.cos(wa),Math.sin(wa))}
+ if(!document.hidden){const wa=.7+Math.sin(t*.05)*.55; // current slowly veers
+  if(grass.visible){grassUniforms.uTime.value=t;
+   grassUniforms.uWind.value.set(Math.cos(wa),Math.sin(wa))}
+  if(mistGroup.visible){mistUniforms.uTime.value=t;
+   mistUniforms.uWind.value.set(Math.cos(wa),Math.sin(wa))}}
  if(gradePass)gradePass.uniforms.uTime.value=t;
  // swim steering (Table Aquarium movement fix + Recast nav)
  updateFish(dt,t);
